@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>T-SecureDoc — AES-256-GCM</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <!-- Halaman Login -->
+  <section id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <div class="brand-badge">T</div>
+      <h2 style="text-align:center;margin:0;color:#8d556e;">T-SecureDoc</h2>
+      <p style="text-align:center;color:var(--muted);font-size:13px;margin:4px 0 18px;">
+        Aplikasi Enkripsi dan Dekripsi Dokumen Digital
+      </p>
+      <div id="loginAlert" class="alert" style="display:none;margin-bottom:12px;"></div>
+      <form id="loginForm">
+        <label>Username
+          <input id="loginUsername" required placeholder="Masukkan username" />
+        </label>
+        <label>Password
+          <input id="loginPassword" type="password" required placeholder="Masukkan password" />
+        </label>
+        <label>Masuk sebagai
+          <select id="loginRole">
+            <option value="user">User</option>
+            <option value="admin">Admin</option>
+          </select>
+        </label>
+        <button class="btn btn-primary" type="submit">Login</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Shell Aplikasi -->
+  <section id="appShell" class="shell">
+    <aside class="sidebar">
+      <div style="font-size:20px;font-weight:700;">T-SecureDoc</div>
+      <div class="profile-box">
+        <div id="avatarInitial" class="avatar">U</div>
+        <div>
+          <div id="sidebarName" style="font-weight:600;font-size:14px;">User</div>
+          <div id="sidebarRole" style="font-size:12px;opacity:.85;">Role</div>
+        </div>
+      </div>
+
+      <div id="userMenu">
+        <div style="font-size:11px;opacity:.75;margin:8px 0 4px;">MENU USER</div>
+        <button class="nav-btn active" type="button" data-tab="userDashTab">Dashboard</button>
+        <button class="nav-btn" type="button" data-tab="encryptTab">Enkripsi Dokumen</button>
+        <button class="nav-btn" type="button" data-tab="decryptTab">Dekripsi Dokumen</button>
+      </div>
+
+      <div id="adminMenu" style="display:none;">
+        <div style="font-size:11px;opacity:.75;margin:8px 0 4px;">MENU ADMIN</div>
+        <button class="nav-btn active" type="button" data-tab="adminDashTab">Dashboard</button>
+        <button class="nav-btn" type="button" data-tab="usersTab">Manajemen User</button>
+        <button class="nav-btn" type="button" data-tab="logsTab">Log Aktivitas</button>
+      </div>
+
+      <button id="logoutBtn" class="btn btn-light" type="button">Keluar</button>
+    </aside>
+
+    <main class="content">
+      <div id="globalAlert" class="alert" style="display:none;"></div>
+
+      <!-- Dashboard User -->
+      <div id="userDashTab" class="tab-panel">
+        <div class="hero-banner">
+          <h2 style="margin:0 0 6px;">Amankan Dokumen Digital Anda</h2>
+          <p style="margin:0;opacity:.95;">
+            Enkripsi &amp; dekripsi dokumen menggunakan AES-256-GCM dan PBKDF2-HMAC-SHA256.
+          </p>
+        </div>
+        <div class="grid-2" style="margin-top:16px;">
+          <div class="card feature-card">
+            <h3 style="margin-top:0;">Enkripsi Dokumen</h3>
+            <p style="color:var(--muted);">
+              Melindungi dokumen agar tidak dapat dibaca tanpa password yang benar.
+            </p>
+            <button class="btn btn-primary" style="width:auto;" type="button" onclick="openTab('encryptTab')">
+              Mulai Enkripsi
+            </button>
+          </div>
+          <div class="card feature-card">
+            <h3 style="margin-top:0;">Dekripsi Dokumen</h3>
+            <p style="color:var(--muted);">
+              Mengembalikan dokumen terenkripsi ke bentuk aslinya dengan verifikasi integritas GCM.
+            </p>
+            <button class="btn btn-yellow" type="button" onclick="openTab('decryptTab')">
+              Mulai Dekripsi
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Enkripsi Dokumen -->
+      <div id="encryptTab" class="tab-panel" style="display:none;">
+        <div class="card form-card" style="max-width:720px;">
+          <h3 style="margin-top:0;color:#8d556e;">Form Enkripsi</h3>
+          <form id="encryptForm">
+            <label>Pilih Dokumen (.txt, .pdf, .jpg, .jpeg, .png, .mp3, .wav)
+              <input id="encFile" type="file" required />
+            </label>
+            <label>Password Enkripsi
+              <input id="encPassword" type="password" required placeholder="Minimal 6 karakter" />
+            </label>
+            <label>Konfirmasi Password
+              <input id="encConfirm" type="password" required placeholder="Ulangi password" />
+            </label>
+            <button class="btn btn-primary" type="submit">Enkripsi Dokumen</button>
+          </form>
+          <div id="encOutput" class="mono" style="margin-top:14px;"></div>
+        </div>
+      </div>
+
+      <!-- Dekripsi Dokumen -->
+      <div id="decryptTab" class="tab-panel" style="display:none;">
+        <div class="card table-card">
+          <h3 style="margin-top:0;color:#8d556e;">Daftar Dokumen Terenkripsi &amp; Dekripsi</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Nama File</th>
+                <th>Ukuran (Asli / Enc)</th>
+                <th>SHA-256 Asli</th>
+                <th>Waktu Enc</th>
+                <th>Dekripsi</th>
+              </tr>
+            </thead>
+            <tbody id="filesTableBody"></tbody>
+          </table>
+          <div id="decOutput" class="mono" style="margin-top:14px;"></div>
+        </div>
+      </div>
+
+      <!-- Dashboard Admin -->
+      <div id="adminDashTab" class="tab-panel" style="display:none;">
+        <div class="grid-3">
+          <div class="card stat-card">
+            <div style="color:var(--muted);">Total User</div>
+            <div id="statUsers" style="font-size:30px;font-weight:700;color:#8d556e;">0</div>
+          </div>
+          <div class="card stat-card">
+            <div style="color:var(--muted);">Aktivitas Enkripsi</div>
+            <div id="statEncrypt" style="font-size:30px;font-weight:700;color:#8d556e;">0</div>
+          </div>
+          <div class="card stat-card">
+            <div style="color:var(--muted);">Aktivitas Dekripsi</div>
+            <div id="statDecrypt" style="font-size:30px;font-weight:700;color:#8d556e;">0</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Manajemen User -->
+      <div id="usersTab" class="tab-panel" style="display:none;">
+        <div class="card table-card">
+          <h3 style="margin-top:0;color:#8d556e;">Daftar Pengguna</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>No.</th>
+                <th>Nama Pengguna</th>
+                <th>Username</th>
+                <th>Role</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="usersTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Log Aktivitas -->
+      <div id="logsTab" class="tab-panel" style="display:none;">
+        <div class="card table-card">
+          <h3 style="margin-top:0;color:#8d556e;">Riwayat Aktivitas</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>No.</th>
+                <th>Pengguna</th>
+                <th>Role</th>
+                <th>Aktivitas</th>
+                <th>File</th>
+                <th>Tanggal</th>
+                <th>Status</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody id="logsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+  </section>
+
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
