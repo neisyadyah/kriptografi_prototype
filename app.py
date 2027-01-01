@@ -79,6 +79,14 @@ def init_db():
             FOREIGN KEY (owner_id) REFERENCES users(id)
         );
 
+        CREATE TABLE IF NOT EXISTS download_tokens (
+            token_name TEXT PRIMARY KEY,
+            owner_id INTEGER NOT NULL,
+            original_name TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (owner_id) REFERENCES users(id)
+        );
+
         CREATE TABLE IF NOT EXISTS activity_logs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER,
@@ -115,11 +123,31 @@ def login_required(role=None):
         def wrapper(*args, **kwargs):
             user = session.get("user")
             if not user:
+                log_activity(
+                    None,
+                    "anonymous",
+                    "-",
+                    request.endpoint or "AUTH",
+                    "-",
+                    "Ditolak",
+                    "Belum login",
+                )
                 return jsonify({"error": "Silakan login terlebih dahulu."}), 401
             if role and user.get("role") != role:
+                log_activity(
+                    user["id"],
+                    user["username"],
+                    user["role"],
+                    request.endpoint or "AUTH",
+                    "-",
+                    "Ditolak",
+                    f"Butuh role {role}",
+                )
                 return jsonify({"error": "Akses ditolak untuk peran Anda."}), 403
             return fn(*args, **kwargs)
+
         return wrapper
+
     return decorator
 
 
@@ -140,6 +168,9 @@ def api_login():
     password = data.get("password") or ""
     requested_role = (data.get("role") or "").strip().lower()
 
+    if not requested_role:
+        return jsonify({"error": "Pilih peran login terlebih dahulu."}), 400
+
     conn = get_db()
     user = conn.execute(
         "SELECT id, full_name, username, password_hash, role, status FROM users WHERE username = ?",
@@ -148,10 +179,10 @@ def api_login():
     conn.close()
 
     if not user or not check_password_hash(user["password_hash"], password):
-        log_activity(None, username or "unknown", requested_role or "-", "LOGIN", "-", "Gagal", "Kredensial salah")
+        log_activity(None, username or "unknown", requested_role, "LOGIN", "-", "Gagal", "Kredensial salah")
         return jsonify({"error": "Username atau password salah."}), 401
 
-    if requested_role and user["role"] != requested_role:
+    if user["role"] != requested_role:
         log_activity(user["id"], user["username"], user["role"], "LOGIN", "-", "Ditolak", "Role tidak sesuai")
         return jsonify({"error": "Role yang dipilih tidak sesuai dengan akun."}), 403
 
@@ -288,7 +319,15 @@ def api_decrypt(file_id):
     if not row:
         return jsonify({"error": "File tidak ditemukan."}), 404
     if row["owner_id"] != user["id"]:
-        log_activity(user["id"], user["username"], user["role"], "DECRYPT", row["original_name"], "Ditolak", "Bukan pemilik file")
+        log_activity(
+            user["id"],
+            user["username"],
+            user["role"],
+            "DECRYPT",
+            row["original_name"],
+            "Ditolak",
+            "Bukan pemilik file",
+        )
         return jsonify({"error": "Anda tidak berhak mendekripsi file milik pengguna lain."}), 403
 
     enc_path = STORAGE_DIR / row["stored_name"]
@@ -314,16 +353,28 @@ def api_decrypt(file_id):
 
     dec_dir = DATA_DIR / "decrypted_tmp"
     dec_dir.mkdir(parents=True, exist_ok=True)
-    token_name = f"{uuid.uuid4().hex}_{row['original_name']}"
+    safe_original_name = Path(row["original_name"]).name
+    token_name = f"{uuid.uuid4().hex}_{safe_original_name}"
     dec_path = dec_dir / token_name
     dec_path.write_bytes(plaintext)
+
+    conn = get_db()
+    conn.execute(
+        """
+        INSERT INTO download_tokens (token_name, owner_id, original_name)
+        VALUES (?, ?, ?)
+        """,
+        (token_name, user["id"], safe_original_name),
+    )
+    conn.commit()
+    conn.close()
 
     log_activity(
         user["id"],
         user["username"],
         user["role"],
         "DECRYPT",
-        row["original_name"],
+        safe_original_name,
         "Berhasil",
         f"match={match}, {elapsed_ms} ms",
     )
@@ -331,7 +382,7 @@ def api_decrypt(file_id):
     return jsonify(
         {
             "download_token": token_name,
-            "original_name": row["original_name"],
+            "original_name": safe_original_name,
             "sha256_original": row["sha256_original"],
             "sha256_decrypted": sha256_dec,
             "hash_match": match,
@@ -343,12 +394,48 @@ def api_decrypt(file_id):
 @app.get("/api/download-decrypted/<token_name>")
 @login_required(role="user")
 def api_download_decrypted(token_name):
+    user = session["user"]
     safe_name = Path(token_name).name
-    dec_path = DATA_DIR / "decrypted_tmp" / safe_name
-    if not dec_path.exists():
+
+    conn = get_db()
+    token_row = conn.execute(
+        "SELECT token_name, owner_id, original_name FROM download_tokens WHERE token_name = ?",
+        (safe_name,),
+    ).fetchone()
+    conn.close()
+
+    if not token_row:
         return jsonify({"error": "File hasil dekripsi tidak tersedia."}), 404
-    original_name = safe_name.split("_", 1)[1] if "_" in safe_name else safe_name
-    return send_file(dec_path, as_attachment=True, download_name=original_name)
+
+    if token_row["owner_id"] != user["id"]:
+        log_activity(
+            user["id"],
+            user["username"],
+            user["role"],
+            "DOWNLOAD_DECRYPTED",
+            token_row["original_name"],
+            "Ditolak",
+            "Bukan pemilik token unduhan",
+        )
+        return jsonify({"error": "Anda tidak berhak mengunduh file milik pengguna lain."}), 403
+
+    dec_dir = (DATA_DIR / "decrypted_tmp").resolve()
+    dec_path = (dec_dir / safe_name).resolve()
+    if dec_dir not in dec_path.parents or not dec_path.exists():
+        return jsonify({"error": "File hasil dekripsi tidak tersedia."}), 404
+
+    response = send_file(dec_path, as_attachment=True, download_name=token_row["original_name"])
+
+    conn = get_db()
+    conn.execute("DELETE FROM download_tokens WHERE token_name = ?", (safe_name,))
+    conn.commit()
+    conn.close()
+    try:
+        dec_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+    return response
 
 
 @app.get("/api/admin/overview")
@@ -389,4 +476,5 @@ def api_admin_overview():
 
 if __name__ == "__main__":
     init_db()
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    debug_mode = os.environ.get("FLASK_DEBUG", "0") == "1"
+    app.run(host="127.0.0.1", port=5000, debug=debug_mode)
